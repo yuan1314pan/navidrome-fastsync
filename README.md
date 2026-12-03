@@ -14,9 +14,30 @@
 
 ## 一、一键部署
 
-### 方式 A：Docker 一键运行（推荐）
+### 方式 A：飞牛 fnOS 一键部署（应用商店版 Navidrome，推荐）
 
-将 `/你的Navidrome数据目录` 和 `你的Navidrome内网地址` 替换为实际值后执行（重复运行会自动替换旧容器）：
+直接复制运行，自动定位飞牛 `/vol*/@app*` 下的 `navidrome.db`，采用 `--network host` 模式（无需手填目录和内网 IP，重复执行自动替换旧容器）：
+
+```bash
+DB=$(sudo find /vol*/@app* -name "navidrome.db" 2>/dev/null | head -n1); \
+echo "找到数据库: $DB"; \
+[ -n "$DB" ] || { echo "❌ 未找到 navidrome.db"; exit 1; }; \
+docker rm -f navidrome-fastsync 2>/dev/null || true; \
+docker run -d --name navidrome-fastsync --restart unless-stopped \
+  --network host \
+  -v "$(dirname "$DB"):/data" \
+  -e LISTEN_ADDR=":4534" \
+  -e UPSTREAM_URL="http://127.0.0.1:4533" \
+  -e NAVIDROME_DB_PATH="/data/navidrome.db" \
+  ghcr.io/yuan1314pan/navidrome-fastsync:latest && \
+sleep 5 && docker logs navidrome-fastsync
+```
+
+> 提示：如果飞牛开启了防火墙，请在 **系统设置 → 安全性 → 防火墙** 中放行 **TCP 4534** 端口。
+
+### 方式 B：通用 Docker 一键运行
+
+将 `/你的Navidrome数据目录`（包含 `navidrome.db` 的目录，注意不是音乐文件目录）和 `你的Navidrome内网地址` 替换为实际值后执行（重复运行会自动替换旧容器）：
 
 ```bash
 docker rm -f navidrome-fastsync 2>/dev/null || true; \
@@ -28,7 +49,9 @@ docker run -d --name navidrome-fastsync --restart unless-stopped \
   ghcr.io/yuan1314pan/navidrome-fastsync:latest
 ```
 
-### 方式 B：Linux 一键安装 / 升级（`systemd` 托管，无需 Docker）
+> 如果 Navidrome 也是 Docker 容器运行，也可以把 `-v ...` 替换为 `--volumes-from 你的Navidrome容器名` 自动共享 `/data`。
+
+### 方式 C：Linux 一键安装 / 升级（`systemd` 托管，无需 Docker）
 
 自动识别 `amd64` / `arm64` 架构，重复执行即可一键升级：
 
