@@ -1,0 +1,15 @@
+services:
+  navidrome-fastsync:
+    image: ghcr.io/yuan1314pan/navidrome-fastsync:latest
+    container_name: navidrome-fastsync
+    restart: unless-stopped
+    ports:
+      - "4534:4534"
+    volumes:
+      - /path/to/navidrome/data:/data
+    environment:
+      LISTEN_ADDR: ":4534"
+      UPSTREAM_URL: "http://127.0.0.1:4533"
+      NAVIDROME_DB_PATH: "/data/navidrome.db"
+      REFRESH_SECONDS: "60"
+      AUTH_CACHE_SECONDS: "300"
