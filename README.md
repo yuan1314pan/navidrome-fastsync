@@ -1,32 +1,36 @@
 # Navidrome FastSync Gateway
 
-零侵入 Navidrome 旁路加速网关：将 `/rest/search3.view` 空查询全量分页变为内存快照直出（500 首/页预压缩 Gzip），支持 30+ 高并发极速同步，其他所有接口透明反向代理给原版 Navidrome。
+零侵入 Navidrome 旁路加速网关：将 `/rest/search3.view` 空查询全量分页变为**内存快照直出**（500 首/页预压缩 Gzip），支持 30+ 高并发极速同步数十万首曲库；其余所有接口（播放流、封面、搜索、Web UI 等）透明反向代理给原版 Navidrome，不影响原版升级。
+
+## 核心特性
+
+- **零侵入部署**：独立旁路运行，不修改原版 Navidrome 源码与数据，只读读取 `navidrome.db`。
+- **内存快照 + 预压缩 Gzip**：无深分页 SQLite 扫描开销，30 万曲库常驻内存仅约 40–60 MB。
+- **自动增量检测刷新**：后台默认每 60 秒检测曲库与收藏变更，无锁原子切换快照。
+- **完整鉴权与多用户隔离**：复用原版 Navidrome `/rest/ping.view` 鉴权（短缓存 5 分钟），并自动叠加各用户的收藏、评分与播放次数。
+- **幂等安装升级**：一键命令可重复执行，自动覆盖更新并重启，不会产生重复进程或端口冲突。
 
 ---
 
-## 一、发布者首次上线步骤（本机无需装 Go / Docker）
+## 一、一键部署
 
-1. 在 GitHub 新建一个仓库 `yuan1314pan/navidrome-fastsync`。
-2. 在 `Tools/navidrome-fastsync` 目录中推送并打标签：
-   ```bash
-   git init
-   git add .
-   git commit -m "init navidrome-fastsync"
-   git branch -M main
-   git remote add origin https://github.com/yuan1314pan/navidrome-fastsync.git
-   git push -u origin main
-   git tag v1.0.0
-   git push origin v1.0.0
-   ```
-3. 等待 GitHub Actions 自动跑完（约 1–2 分钟），即会自动发布：
-   - Linux `amd64` / `arm64` 单文件二进制（GitHub Releases）
-   - 多架构 Docker 镜像 `ghcr.io/yuan1314pan/navidrome-fastsync:latest`
+### 方式 A：Docker 一键运行（推荐）
 
----
+将 `/你的Navidrome数据目录` 和 `你的Navidrome内网地址` 替换为实际值后执行（重复运行会自动替换旧容器）：
 
-## 二、给最终用户的一键安装命令（幂等，重复运行自动更新不重复启动）
+```bash
+docker rm -f navidrome-fastsync 2>/dev/null || true; \
+docker run -d --name navidrome-fastsync --restart unless-stopped \
+  -p 4534:4534 \
+  -v /你的Navidrome数据目录:/data \
+  -e UPSTREAM_URL="http://你的Navidrome内网地址:4533" \
+  -e NAVIDROME_DB_PATH="/data/navidrome.db" \
+  ghcr.io/yuan1314pan/navidrome-fastsync:latest
+```
 
-### 方式 A：Linux 直接安装（`systemd` 托管，无需 Docker）
+### 方式 B：Linux 一键安装 / 升级（`systemd` 托管，无需 Docker）
+
+自动识别 `amd64` / `arm64` 架构，重复执行即可一键升级：
 
 ```bash
 UPSTREAM_URL="http://127.0.0.1:4533" \
@@ -40,28 +44,31 @@ curl -fsSL https://raw.githubusercontent.com/yuan1314pan/navidrome-fastsync/main
 curl -fsSL https://raw.githubusercontent.com/yuan1314pan/navidrome-fastsync/main/install.sh | sudo bash -s -- --uninstall
 ```
 
-### 方式 B：Docker 一键运行（防重复）
+---
 
-```bash
-docker rm -f navidrome-fastsync 2>/dev/null || true; \
-docker run -d --name navidrome-fastsync --restart unless-stopped \
-  -p 4534:4534 \
-  -v /你的Navidrome数据目录:/data \
-  -e UPSTREAM_URL="http://你的Navidrome内网地址:4533" \
-  -e NAVIDROME_DB_PATH="/data/navidrome.db" \
-  ghcr.io/yuan1314pan/navidrome-fastsync:latest
-```
+## 二、环境变量说明
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `LISTEN_ADDR` | `:4534` | 网关监听地址与端口 |
+| `UPSTREAM_URL` | `http://127.0.0.1:4533` | 原版 Navidrome 地址 |
+| `NAVIDROME_DB_PATH` | `/data/navidrome.db` | Navidrome 的 `navidrome.db` 路径 |
+| `REFRESH_SECONDS` | `60` | 快照变更检测周期（秒） |
+| `AUTH_CACHE_SECONDS` | `300` | 鉴权结果缓存时间（秒） |
 
 ---
 
-## 三、验证是否生效
+## 三、接入与验证
 
-```bash
-curl -s http://127.0.0.1:4534/healthz
-# 返回类似: {"status":"ok","songs":30000}
-```
-
-```bash
-curl -sI "http://127.0.0.1:4534/rest/search3.view?query=&songCount=1&songOffset=0&artistCount=0&albumCount=0&f=json&u=用户名&p=密码&v=1.16.1&c=Test" | grep -i x-fastsync
-# 返回: X-FastSync-Cache: HIT
-```
+1. 将反代（Nginx / Caddy / Lucky / 宝塔）或客户端连接的 Navidrome 端口指向 **`4534`**（建议开启 HTTP/2，并放开 `/rest/search3.view` 的频率限制）。
+2. 检查服务健康状态与快照曲库数：
+   ```bash
+   curl -s http://127.0.0.1:4534/healthz
+   # 返回示例: {"status":"ok","songs":30000}
+   ```
+3. 检查接口是否命中内存快照：
+   ```bash
+   curl -sI "http://127.0.0.1:4534/rest/search3.view?query=&songCount=1&songOffset=0&artistCount=0&albumCount=0&f=json&u=用户名&p=密码&v=1.16.1&c=Test" | grep -i x-fastsync
+   # 返回: X-FastSync-Cache: HIT
+   ```
+4. **流云音乐客户端**：在同步选项弹窗中**长按 `🚀 快速同步（实验性）`**即可启用高并发快速同步模式（短按保持默认串行模式）。
